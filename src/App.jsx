@@ -1,8 +1,13 @@
-import {   useEffect,useState } from 'react'
+import {  useEffect,useState } from 'react'
+import { useDebounce } from 'react-use';
 import MovieCard from './components/MovieCard.jsx';
 import './App.css'
 import  Search  from './components/Search.jsx'
 import Spinner from './components/Spinner.jsx';
+import { getTrendingMovies } from './appwrite.js';
+
+
+import { updateSearchCount } from './appwrite.js';
 
 //defining base url for the movie database API
 const API_BASE_URL = 'https://api.themoviedb.org/3';
@@ -27,7 +32,9 @@ const API_OPTIONS = {
 const App = () => {
 
   // State to hold search query
-  const [searchterm , setSearchterm] = useState('')
+  // have to track the changes in the searchTerm
+  //whenever it gets searched have to have a manadatory search query
+  const [searchTerm , setSearchTerm] = useState('')
   // passing the search term to when a user searchees for a movie or types in the search bar
 
   const [errorMessage, setErrorMessage] = useState('');
@@ -35,10 +42,20 @@ const App = () => {
   // State to hold list of movies
   const [movieList, setMovieList] = useState([])
 
-//setting loading state fetching data from the API can take time
-const [isLoading, setIsLoading] = useState (true);
+  const[trendingMovies , setTrendingMovies] = useState([])
 
-  const fetchMovies = async () => {
+//setting loading state fetching data from the API can take time
+const [isLoading, setIsLoading] = useState (false);
+
+// debounced search term to limit API calls
+// puts a delay on updating the search term state
+// helps with performance optimization by reducing the number of API requests made as the user types
+const[DebounceSearchTerm, setDebounceSearchTerm] =useState('')
+// waits for the user to stop typing for 500 milliseconds before updating the debounced search term
+useDebounce( ()=>setDebounceSearchTerm(searchTerm), 500, [searchTerm]);
+
+// add query as a parameter adn then we can pass searchTerm to fetchMovies in useeffect
+  const fetchMovies = async (query = '') => {
 
     setIsLoading(true); // set loading to true when starting to fetch
     setErrorMessage(''); // nothing failed yet...
@@ -46,8 +63,12 @@ const [isLoading, setIsLoading] = useState (true);
 
     try {
       // makes an endpoint to fetch all the movies
-    const endpoint = `  ${API_BASE_URL}/discover/movie?sort_by=popularity.desc`;
-
+    const endpoint =  query 
+    
+    // if query exists use search endpoint
+    // encoding the query to make it URL safe
+    ? `${API_BASE_URL}/search/movie?query=${encodeURIComponent (query)}`
+        : `${API_BASE_URL}/discover/movie?sort_by=popularity.desc`;
     
     const response = await fetch(endpoint, API_OPTIONS);
 
@@ -66,6 +87,12 @@ const [isLoading, setIsLoading] = useState (true);
     }
     // populating the movieList with real movies
     setMovieList(data.results || []); // updating the movieList state with fetched movies if successful
+
+    if (query && data.results.length > 0) {
+      await updateSearchCount(query, data.results[0]);
+    }
+
+    updateSearchCount();
    } catch (error) {
       console.error(`Error fetching movies:, ${error}`);
       setErrorMessage('Failed to fetch movies. Please try again later.');
@@ -75,11 +102,25 @@ const [isLoading, setIsLoading] = useState (true);
     }
   }
 
+  const loadTrendingMovies = async () => {
+    try {
+      const movies = await getTrendingMovies();
+      setTrendingMovies(movies);
+    } catch (error) {
+      console.error('Error loading trending movies:', error);
+    }
+  }
+
   useEffect(() => {
     // side effects or data fetching can be handled here
-    fetchMovies();
-  }, [])
+    fetchMovies(DebounceSearchTerm);
+  }, [DebounceSearchTerm])
+  //^ calling fetchMovies whenever searchTerm changes with updated query
+  // dependency array with searchTerm
   
+  useEffect(() => {
+    loadTrendingMovies();
+  }, []); // empty dependency array to run only once on mount
 
   return (
     <main>
@@ -89,11 +130,25 @@ const [isLoading, setIsLoading] = useState (true);
      <header > 
      <img src="./hero.png" alt='Hero Banner' />
      <h1> Find Your Favorite <span className='text-gradient'>Movies</span></h1>
-    <Search searchterm = {searchterm} setSearchterm ={setSearchterm} /> 
+    <Search searchterm = {searchTerm} setSearchterm ={setSearchTerm} /> 
     </header> 
+    
+      {trendingMovies.length > 0 && (
+          <section className="trending">
+            <h2>Trending Movies</h2>
 
+            <ul>
+              {trendingMovies.map((movie, index) => (
+                <li key={movie.$id}>
+                  <p>{index + 1}</p>
+                  <img src={movie.poster_url} alt={movie.title} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 <section className='all-movies'>
-<h2 className='mt-[40px]'> All Movies</h2>
+<h2> All Movies</h2>
 
 {isLoading ? (
   <p className='text-white'> <Spinner /></p>
